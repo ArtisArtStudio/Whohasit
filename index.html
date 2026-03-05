@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bona+Nova+SC:ital,wght@0,400;0,700;1,400&family=Yesteryear&family=Passion+One:wght@400;700&family=Roboto&display=swap" rel="stylesheet">
+
+
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover"/> 
+<meta name="color-scheme" content="dark only">
+<title></title>
+
+<!-- jQuery library -->
+<script src="https://cdn.jsdelivr.net/npm/jquery@3.7.1/dist/jquery.min.js" integrity="sha384-1H217gwSVyLSIfaLxHbE7dRb3v4mYCKbpQvzx0cegeju1MVsGrX5xXxAvs/HgeFs" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.8.0/dist/confetti.browser.min.js"></script>
+<link href="main.css" rel="stylesheet" type="text/css">
+<link rel="stylesheet" type="text/css" href="main_landscape.css" media="screen and (orientation: landscape) and (max-width: 1023px)">
+<link href="crispy-toast.css" rel="stylesheet" type="text/css"/>
+<script src="crispy-toast.js" type="text/javascript"></script>
+<script src="scratcher2.js" type="text/javascript"></script>
+<script src="main.js" type="module"></script>
+<!-- begin common pre2 -->
+</head>
+<!-- begin common pagetop -->
+<body>
+  <div id="id01" class="modal">
+    <span onclick="document.getElementById('id01').style.display='none'" class="close" title="Close">×</span>
+    <form class="modal-content" action="javascript:void(0);">
+      <div class="container">
+        <h2 id="intro">This is a gender reveal scratch off for <span id="surname" style="font-weight:bold; white-space:normal">the</span> family. It contains high level sound. Do you want to continue with sound?</h2>      
+        <!-- <h5 style="color:red; white-space: normal;">This is a demo with limited functionality. So only middle row can be scratched.</h5> -->
+        <div class="clearfix">
+          <button type="button" class="nosoundbtn">No Sound</button>
+          <button type="button" class="withsoundbtn">With Sound</button>
+        </div>
+      </div>
+    </form>
+  </div>
+<div class="pagetop">  
+ <!-- .pagetop -->
+<br>
+ <div id="loading-text" style="position:fixed;top:20px;left:20px;right:20px;padding:20px;background:rgba(50,50,50,0.9);color:#fff;border-radius:4px;font-size:16px;z-index:999;text-align:center;">
+   <div id="loading-message"></div>
+   <div id="progress-bar" style="width:100%; height:10px; background:#333; border-radius:5px; margin-top:10px; display:none;">
+     <div id="progress-fill" style="height:100%; background:linear-gradient(90deg, #ff95c8, #5194f8); border-radius:5px; width:0%; transition:width 0.3s;"></div>
+   </div>
+ </div>
+ <div id="inst-text" style="position:fixed;bottom:20px;left:20px;right:20px;padding:20px;background:rgba(50,50,50,0.9);color:#fff;border-radius:4px;font-size:16px;z-index:999;display:none;text-align:center;">Scratch to Find the Groom!</div>
+ <audio id="soundHandle" style="display:none;" src="audio/celebrate.mp3" type="audio/mpeg"></audio>
+ 
+ 
+<!-- <h1 id="title"> 
+  <div id="tboy" style="text-align:center;"></div>
+  <table id="t1" style= "margin-left: auto;margin-right: auto;line-height: 1.1">
+    <tr>
+    
+    <img src="images/back1.png" style="width: 100px;" ></img>
+    </tr>
+    <tr><td id="img" style="line-height: 1.5"><img class="images" src="images/back1.png" style=" width: 100%;" ></img></td></tr>
+    </table>
+</h1> -->
+<div id="reveal">
+
+<!-- <div id="tboy" style="text-align:center;font-size:24px;color:white;margin:20px;display:none;"></div> -->
+<table id="table1" style="margin-top: auto;margin-bottom: auto;margin-left: auto;margin-right: auto;">
+  <tr> <td colspan="3"><input type="button" id="resetbutton" value="Start Again!" style="display: none;"></input></td>
+  </tr>      
+  
+</table>
+
+<br>
+</div>
+</div>
+<div id="mainbody">
+<!-- end common pagetop -->
+
+<!-- Begin scratcher -->
+<br>
+
+
+
+<p><noscript>(This page requires JavaScript to run correctly. Please enable JavaScript from your Browser's settings.)</noscript></p>
+
+
+		<canvas id="scratcher" width="200" height="200" style="position: absolute; top: 434px; left: 905px; z-index: 10;"></canvas>
+<!-- End scratcher -->
+<div id="scratcher-bottom-margin">
+  <a href="https://artisartprintables.etsy.com" style="text-decoration:none">
+  <p style="color:white; text-shadow: 1px 1px 10px #000000;">Copyright &#169 2024 ArtisArtPrintables Studio.</p>
+</div> </a>
+<div hidden id="lamebrowser">
+  <p><strong>Your browser doesn't support HTML canvas.</strong> Get a modern browser such
+  as <a href="http://www.google.com/chrome/">Chrome</a>,
+  <a href="http://firefox.com/">Firefox</a>, <a href="http://www.opera.com/">Opera</a>, or
+  <a href="http://windows.microsoft.com/en-us/internet-explorer/products/ie/home">IE9</a>.
+  And then, only then, will you be able to see this page. Sorry!</p>
+  </div>
+</html>
+<!-- end common pagebottom -->
