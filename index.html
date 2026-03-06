@@ -95,6 +95,40 @@
   <a href="http://firefox.com/">Firefox</a>, <a href="http://www.opera.com/">Opera</a>, or
   <a href="http://windows.microsoft.com/en-us/internet-explorer/products/ie/home">IE9</a>.
   And then, only then, will you be able to see this page. Sorry!</p>
+</div>
+
+<!-- Host Control Panel (visible only to host in lobby) -->
+<div id="host-control-panel" style="display:none; position:fixed; top:50%; left:50%; transform:translate(-50%, -50%); width:260px; background:rgba(20,20,20,0.95); border:2px solid var(--panel-color); border-radius:8px; padding:12px; z-index:1000; font-family:Roboto, sans-serif; box-shadow:0 4px 12px rgba(0,0,0,0.5);">
+  <div style="text-align:center; margin-bottom:10px;">
+    <div style="color:var(--panel-color); font-weight:bold; font-size:14px;">🎮 Host Panel</div>
   </div>
+  
+  <div id="host-player-count" style="color:#fff; font-size:12px; margin-bottom:8px; text-align:center; padding:6px; background:rgba(255,255,255,0.05); border-radius:4px;">
+    Players: <span id="host-count-value">0</span>/<span id="host-max-value">0</span>
+  </div>
+
+  <div style="margin-bottom:8px;">
+    <button id="host-start-btn" style="width:100%; padding:8px; background:var(--panel-color); color:white; border:none; border-radius:4px; font-weight:bold; font-size:12px; cursor:pointer; transition:background 0.3s;">▶ Start Game</button>
+  </div>
+
+  <div style="margin-bottom:8px;">
+    <label style="color:var(--panel-color); font-size:11px; display:block; margin-bottom:4px;">Number of Players (Change if needed):</label>
+    <div style="display:flex; gap:4px;">
+      <button id="host-decrease-btn" style="flex:1; padding:6px; background:#d32f2f; color:white; border:none; border-radius:4px; font-weight:bold; cursor:pointer; transition:background 0.3s;">−</button>
+      <input id="host-max-input" type="number" min="1" max="20" style="flex:2; padding:6px; text-align:center; border:1px solid #555; border-radius:4px; background:#222; color:#fff; font-weight:bold;">
+      <button id="host-increase-btn" style="flex:1; padding:6px; background:#4caf50; color:white; border:none; border-radius:4px; font-weight:bold; cursor:pointer; transition:background 0.3s;">+</button>
+    </div>
+  </div>
+
+  <div id="host-status-msg" style="color:var(--panel-color); font-size:11px; text-align:center; margin-top:8px; min-height:20px;"></div>
+</div>
+
+<!-- Message for kicked players -->
+<div id="kicked-message" style="display:none; position:fixed; top:50%; left:50%; transform:translate(-50%, -50%); background:rgba(20,20,20,0.98); border:2px solid var(--panel-color); border-radius:8px; padding:30px; z-index:1001; text-align:center; font-family:Roboto, sans-serif;">
+  <div style="color:var(--panel-color); font-weight:bold; font-size:18px; margin-bottom:15px;">⚠️ Lobby Full</div>
+  <div style="color:#ccc; font-size:14px; margin-bottom:20px;">The host has reduced the player limit. This slot is no longer available.</div>
+  <button id="kicked-return-btn" style="padding:10px 20px; background:var(--panel-color); color:white; border:none; border-radius:4px; font-weight:bold; cursor:pointer;">Return to Home</button>
+</div>
+
 </html>
 <!-- end common pagebottom -->

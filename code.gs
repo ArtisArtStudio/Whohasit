@@ -59,6 +59,14 @@ function doPost(e) {
       return handleGetGameData(e);
     } else if (action === "registerPlayer") {
       return handleRegisterPlayer(e);
+    } else if (action === "startGame") {
+      return handleStartGame(e);
+    } else if (action === "updateMaxPlayers") {
+      return handleUpdateMaxPlayers(e);
+    } else if (action === "pollGameStatus") {
+      return handlePollGameStatus(e);
+    } else if (action === "checkHostStatus") {
+      return handleCheckHostStatus(e);
     }
 
     return jsonResponse({ success: false, error: "Unknown action: " + action });
@@ -246,6 +254,20 @@ function handleGetGameData(e) {
       return jsonResponse({ success: false, error: "Game not found" });
     }
 
+    // Fetch groomUrl from meta file
+    var groomUrl = null;
+    var metaFileId = gameRow[6];
+    if (metaFileId) {
+      try {
+        var metaFile = DriveApp.getFileById(metaFileId);
+        var metaContent = metaFile.getBlob().getDataAsString();
+        var metadata = JSON.parse(metaContent);
+        groomUrl = metadata.images ? metadata.images.groom : null;
+      } catch (err) {
+        Logger.log("Error fetching meta for groomUrl: " + err.message);
+      }
+    }
+
     // Extract game data
     var gameData = {
       gameId:      gameRow[0],
@@ -253,29 +275,19 @@ function handleGetGameData(e) {
       maxPlayers:  gameRow[2],
       winnerIndex: gameRow[3],
       createdAt:   gameRow[4],
-      groomUrl:    gameRow[7],
+      hostClientId: gameRow[7] || "",  // Column 8: hostClientId
+      gameStarted: gameRow[8] === true,  // Column 9: gameStarted
+      groomUrl:    groomUrl,
       connectedPlayers: 0,
       playerStatus: {}
     };
 
-    // If this player is the winner, fetch and include base64
-    if (playerNum && playerNum === gameRow[3]) {
-      var groomFileId = gameRow[8];
-      if (groomFileId) {
-        try {
-          var file = DriveApp.getFileById(groomFileId);
-          var blob = file.getBlob();
-          gameData.groomBase64 = Utilities.base64Encode(blob.getBytes());
-          gameData.groomMimeType = blob.getContentType();
-        } catch (err) {
-          Logger.log("Error fetching groom image for winner: " + err.message);
-        }
-      }
-    }
+    // Note: groomUrl is fetched from game-meta.json by the frontend
+    // No need to fetch base64 here - frontend will load from groomUrl if base64 unavailable
 
     // Count connected players and record identifier strings
     for (var p = 0; p < 20; p++) {
-      var playerColIndex = 8 + p + 1; // +1 because we added groomFileId
+      var playerColIndex = 9 + p; // Players start at column 10 (array index 9) - same as original
       var playerNumLoop = p + 1;
       var status = gameRow[playerColIndex] || "";
       gameData.playerStatus["player" + playerNumLoop] = status;
@@ -299,7 +311,8 @@ function handleGetGameData(e) {
 /**
  * handleRegisterPlayer(e)
  * Registers a player connection for a specific gameId.
- * Finds the first empty player column and writes "connected" to it.
+ * First player to connect becomes the host.
+ * Finds the first empty player column and writes the clientId to it.
  *
  * @param {GoogleAppsScript.Events.DoPost} e
  * @returns {GoogleAppsScript.Content.TextOutput}
@@ -339,7 +352,7 @@ function handleRegisterPlayer(e) {
     var playerNum = -1;
     var currentCount = 0;
     for (var p = 0; p < 20; p++) {
-      var playerColIndex = 9 + p;
+      var playerColIndex = 9 + p; // Players start at column 10 (array index 9)
       var cellValue = data[gameRowIndex - 1][playerColIndex] || "";
       if (cellValue !== "") {
         currentCount++;
@@ -350,9 +363,11 @@ function handleRegisterPlayer(e) {
       }
     }
 
-    // if already registered, just return existing number
+    // if already registered, just return existing number and host status
     if (playerNum !== -1) {
-      return jsonResponse({ success: true, playerNum: playerNum });
+      var hostClientId = data[gameRowIndex - 1][7] || "";
+      var isHost = (clientId === hostClientId);
+      return jsonResponse({ success: true, playerNum: playerNum, isHost: isHost });
     }
 
     // if game is full, refuse
@@ -361,25 +376,349 @@ function handleRegisterPlayer(e) {
       return jsonResponse({ success: false, error: "Game is full" });
     }
 
+    // Check if this is the first player (becomes host)
+    var isFirstPlayer = (currentCount === 0);
+    var hostClientId = data[gameRowIndex - 1][7] || "";  // Column 8 = hostClientId
+    var isHost = false;
+
+    if (isFirstPlayer) {
+      // Mark this player as host
+      sheet.getRange(gameRowIndex, 8).setValue(clientId);  // Column 8 = hostClientId
+      isHost = true;
+      Logger.log("First player for game " + gameId + " marked as host: " + clientId);
+    }
+
     // otherwise assign a new slot
     for (var p = 0; p < 20; p++) {
-      var playerColIndex2 = 9 + p;
+      var playerColIndex2 = 9 + p; // Players start at column 10 (array index 9)
       var cellVal2 = data[gameRowIndex - 1][playerColIndex2] || "";
       if (cellVal2 === "") {
         playerNum = p + 1;
         sheet.getRange(gameRowIndex, playerColIndex2 + 1).setValue(clientId || "connected");
-        Logger.log("Player registered for game " + gameId + ": player" + playerNum + " id=" + clientId);
+        Logger.log("Player registered for game " + gameId + ": player" + playerNum + " id=" + clientId + " isHost=" + isHost);
         break;
       }
     }
 
     return jsonResponse({
       success: true,
-      playerNum: playerNum
+      playerNum: playerNum,
+      isHost: isHost
     });
 
   } catch (err) {
     Logger.log("ERROR in handleRegisterPlayer: " + err.message);
+    return jsonResponse({ success: false, error: err.message });
+  }
+}
+
+
+/**
+ * handleStartGame(e)
+ * Called by the host to start the game.
+ * Sets the gameStarted flag in the sheet.
+ */
+function handleStartGame(e) {
+  var gameId = e.parameter.gameId;
+  var clientId = e.parameter.clientId;
+  
+  if (!gameId || !clientId) {
+    return jsonResponse({ success: false, error: "Missing gameId or clientId" });
+  }
+
+  try {
+    var ss = SpreadsheetApp.openById(CONFIG.SHEET_ID);
+    var sheet = ss.getSheetByName(CONFIG.SHEET_TAB);
+    
+    if (!sheet) {
+      return jsonResponse({ success: false, error: "Game not found" });
+    }
+
+    var data = sheet.getDataRange().getValues();
+    var gameRowIndex = -1;
+
+    for (var i = 1; i < data.length; i++) {
+      if (data[i][0] === gameId) {
+        gameRowIndex = i + 1;
+        break;
+      }
+    }
+
+    if (gameRowIndex === -1) {
+      return jsonResponse({ success: false, error: "Game not found" });
+    }
+
+    // Verify the requester is the host
+    var hostClientId = data[gameRowIndex - 1][7] || "";  // Column 8 = hostClientId
+    if (hostClientId !== clientId) {
+      return jsonResponse({ success: false, error: "Only the host can start the game" });
+    }
+
+    // Set gameStarted to true
+    sheet.getRange(gameRowIndex, 9).setValue(true);  // Column 9 = gameStarted
+    SpreadsheetApp.flush(); // Ensure the change is written immediately
+    
+    // Verify the value was set
+    var setValue = sheet.getRange(gameRowIndex, 9).getValue();
+    Logger.log("Game " + gameId + " started by host " + clientId + ", set value: " + setValue);
+
+    return jsonResponse({ success: true });
+
+  } catch (err) {
+    Logger.log("ERROR in handleStartGame: " + err.message);
+    return jsonResponse({ success: false, error: err.message });
+  }
+}
+
+
+/**
+ * handleUpdateMaxPlayers(e)
+ * Called by the host to change the maximum number of players.
+ * If the new limit is lower than current connected players,
+ * the extra players are marked as inactive.
+ */
+function handleUpdateMaxPlayers(e) {
+  var gameId = e.parameter.gameId;
+  var clientId = e.parameter.clientId;
+  var newMaxPlayers = parseInt(e.parameter.newMaxPlayers, 10);
+  
+  if (!gameId || !clientId || isNaN(newMaxPlayers)) {
+    return jsonResponse({ success: false, error: "Missing or invalid parameters" });
+  }
+
+  if (newMaxPlayers < 1 || newMaxPlayers > 20) {
+    return jsonResponse({ success: false, error: "Max players must be between 1 and 20" });
+  }
+
+  try {
+    var ss = SpreadsheetApp.openById(CONFIG.SHEET_ID);
+    var sheet = ss.getSheetByName(CONFIG.SHEET_TAB);
+    
+    if (!sheet) {
+      return jsonResponse({ success: false, error: "Game not found" });
+    }
+
+    var data = sheet.getDataRange().getValues();
+    var gameRowIndex = -1;
+
+    for (var i = 1; i < data.length; i++) {
+      if (data[i][0] === gameId) {
+        gameRowIndex = i + 1;
+        break;
+      }
+    }
+
+    if (gameRowIndex === -1) {
+      return jsonResponse({ success: false, error: "Game not found" });
+    }
+
+    // Verify the requester is the host
+    var hostClientId = data[gameRowIndex - 1][9] || "";
+    if (hostClientId !== clientId) {
+      return jsonResponse({ success: false, error: "Only the host can update max players" });
+    }
+
+    // Update maxPlayers in the sheet
+    sheet.getRange(gameRowIndex, 3).setValue(newMaxPlayers);
+
+    // If reducing maxPlayers, mark extra players as inactive
+    var connectedCount = 0;
+    var playerIndices = [];
+    for (var p = 0; p < 20; p++) {
+      var playerColIndex = 9 + p;  // Players start at column 10 (array index 9)
+      var playerVal = data[gameRowIndex - 1][playerColIndex] || "";
+      if (playerVal !== "") {
+        connectedCount++;
+        playerIndices.push(p);
+      }
+    }
+
+    if (connectedCount > newMaxPlayers) {
+      // Mark the most recently joined players as inactive (clear them from the sheet)
+      for (var i = newMaxPlayers; i < connectedCount; i++) {
+        var excessIndex = playerIndices[i];
+        sheet.getRange(gameRowIndex, excessIndex + 10).setValue("");  // Column 10+ = players
+        Logger.log("Marked player slot " + (excessIndex + 1) + " as inactive");
+      }
+    }
+
+    // Also recalculate winnerIndex if it exceeds new maxPlayers
+    var currentWinnerIndex = parseInt(data[gameRowIndex - 1][3], 10);
+    if (currentWinnerIndex > newMaxPlayers) {
+      var newWinnerIndex = Math.floor(Math.random() * newMaxPlayers) + 1;
+      sheet.getRange(gameRowIndex, 4).setValue(newWinnerIndex);
+      Logger.log("Recalculated winnerIndex from " + currentWinnerIndex + " to " + newWinnerIndex);
+    }
+
+    return jsonResponse({ 
+      success: true, 
+      newMaxPlayers: newMaxPlayers,
+      droppedCount: Math.max(0, connectedCount - newMaxPlayers)
+    });
+
+  } catch (err) {
+    Logger.log("ERROR in handleUpdateMaxPlayers: " + err.message);
+    return jsonResponse({ success: false, error: err.message });
+  }
+}
+
+
+/**
+ * handlePollGameStatus(e)
+ * Polls the current game status including:
+ * - gameStarted flag
+ * - maxPlayers
+ * - hostClientId
+ * - connected players count
+ * All clients poll this regularly to get real-time updates
+ */
+function handlePollGameStatus(e) {
+  var gameId = e.parameter.gameId;
+  var clientId = e.parameter.clientId;
+  
+  if (!gameId) {
+    return jsonResponse({ success: false, error: "Missing gameId" });
+  }
+
+  try {
+    var ss = SpreadsheetApp.openById(CONFIG.SHEET_ID);
+    var sheet = ss.getSheetByName(CONFIG.SHEET_TAB);
+    
+    if (!sheet) {
+      return jsonResponse({ success: false, error: "Game not found" });
+    }
+
+    var data = sheet.getDataRange().getValues();
+    var gameRow = null;
+    var gameRowIndex = -1;
+
+    for (var i = 1; i < data.length; i++) {
+      if (data[i][0] === gameId) {
+        gameRow = data[i];
+        gameRowIndex = i;
+        break;
+      }
+    }
+
+    if (!gameRow) {
+      return jsonResponse({ success: false, error: "Game not found" });
+    }
+
+    // Count connected players and check if this player is still active
+    var connectedPlayers = 0;
+    var playerIsActive = false;
+    for (var p = 0; p < 20; p++) {
+      var playerColIndex = 9 + p;  // Players start at column 10 (array index 9)
+      var playerVal = gameRow[playerColIndex] || "";
+      if (playerVal !== "") {
+        connectedPlayers++;
+        if (playerVal === clientId) {
+          playerIsActive = true;
+        }
+      }
+    }
+
+    var hostClientId = gameRow[7] || "";  // Column 8 = hostClientId
+    var gameStarted = gameRow[8] === true;  // Column 9 = gameStarted
+    var maxPlayers = parseInt(gameRow[2], 10);
+    var winnerIndex = parseInt(gameRow[3], 10);
+
+    return jsonResponse({
+      success: true,
+      gameStarted: gameStarted,
+      maxPlayers: maxPlayers,
+      winnerIndex: winnerIndex,
+      hostClientId: hostClientId,
+      connectedPlayers: connectedPlayers,
+      playerIsActive: playerIsActive  // False if this player was kicked from lobby
+    });
+
+  } catch (err) {
+    Logger.log("ERROR in handlePollGameStatus: " + err.message);
+    return jsonResponse({ success: false, error: err.message });
+  }
+}
+
+
+/**
+ * handleCheckHostStatus(e)
+ * Checks if the host is still active.
+ * If not, promotes the earliest connected player as the new host.
+ */
+function handleCheckHostStatus(e) {
+  var gameId = e.parameter.gameId;
+  
+  if (!gameId) {
+    return jsonResponse({ success: false, error: "Missing gameId" });
+  }
+
+  try {
+    var ss = SpreadsheetApp.openById(CONFIG.SHEET_ID);
+    var sheet = ss.getSheetByName(CONFIG.SHEET_TAB);
+    
+    if (!sheet) {
+      return jsonResponse({ success: false, error: "Game not found" });
+    }
+
+    var data = sheet.getDataRange().getValues();
+    var gameRowIndex = -1;
+
+    for (var i = 1; i < data.length; i++) {
+      if (data[i][0] === gameId) {
+        gameRowIndex = i + 1;
+        break;
+      }
+    }
+
+    if (gameRowIndex === -1) {
+      return jsonResponse({ success: false, error: "Game not found" });
+    }
+
+    var currentHostClientId = data[gameRowIndex - 1][7] || "";  // Column 8 = hostClientId
+    
+    // Check if current host is still in the players list
+    var hostStillActive = false;
+    for (var p = 0; p < 20; p++) {
+      var playerColIndex = 9 + p;  // Players start at column 10 (array index 9)
+      var playerVal = data[gameRowIndex - 1][playerColIndex] || "";
+      if (playerVal === currentHostClientId) {
+        hostStillActive = true;
+        break;
+      }
+    }
+
+    if (!hostStillActive && currentHostClientId !== "") {
+      // Host disconnected, promote the first connected player
+      var newHostClientId = null;
+      for (var p = 0; p < 20; p++) {
+        var playerColIndex = 9 + p;  // Players start at column 10 (array index 9)
+        var playerVal = data[gameRowIndex - 1][playerColIndex] || "";
+        if (playerVal !== "") {
+          newHostClientId = playerVal;
+          break;
+        }
+      }
+
+      if (newHostClientId) {
+        sheet.getRange(gameRowIndex, 8).setValue(newHostClientId);  // Column 8 = hostClientId
+        Logger.log("Promoted new host for game " + gameId + ": " + newHostClientId);
+        
+        return jsonResponse({
+          success: true,
+          hostChanged: true,
+          newHostClientId: newHostClientId
+        });
+      }
+    }
+
+    return jsonResponse({
+      success: true,
+      hostChanged: false,
+      currentHostClientId: currentHostClientId
+    });
+
+  } catch (err) {
+    Logger.log("ERROR in handleCheckHostStatus: " + err.message);
     return jsonResponse({ success: false, error: err.message });
   }
 }
@@ -514,7 +853,7 @@ function logToSheet(record) {
   // Write column headers on very first use
   if (sheet.getLastRow() === 0) {
     var headers = ["gameId", "name", "maxPlayers", "winnerIndex", "createdAt",
-                   "gameFolderId", "metaFileId", "groomUrl", "groomFileId"];
+                   "gameFolderId", "metaFileId", "hostClientId", "gameStarted"];
     // Add player columns (player1 through player20)
     for (var p = 1; p <= 20; p++) {
       headers.push("player" + p);
@@ -532,8 +871,8 @@ function logToSheet(record) {
     record.createdAt,
     record.gameFolderId,
     record.metaFileId,
-    record.groomUrl,
-    record.groomFileId
+    "",  // hostClientId (empty initially) - Column 8
+    ""   // gameStarted (empty initially) - Column 9
   ];
   
   // Add 20 empty player columns

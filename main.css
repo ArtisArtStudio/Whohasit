@@ -1,3 +1,9 @@
+/* ─── COLOR THEME VARIABLES ─────────────────────────────────────────────────── */
+/* Change --panel-color to #ff95c8 for pink or #5194f8 for blue */
+:root {
+  --panel-color: #5194f8; /* Blue theme (change to #ff95c8 for pink) */
+}
+
 html {
   -webkit-box-sizing: border-box;
   -moz-box-sizing: border-box;
@@ -385,5 +391,94 @@ hr {
   }
   h2{
     font-size: 6vw;
+  }
+}
+
+/* Host Control Panel Styling */
+#host-control-panel button {
+  transition: background-color 0.2s ease, transform 0.1s ease, box-shadow 0.2s ease;
+}
+
+#host-control-panel button:hover:not(:disabled) {
+  transform: translateY(-2px);
+  box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+}
+
+#host-control-panel button:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+#host-control-panel button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+#host-start-btn:hover:not(:disabled) {
+  background-color: var(--panel-color);
+  filter: brightness(1.2);
+}
+
+#host-increase-btn:hover:not(:disabled) {
+  background-color: #45a049;
+}
+
+#host-decrease-btn:hover:not(:disabled) {
+  background-color: #c62828;
+}
+
+/* Kicked message modal */
+#kicked-message {
+  box-shadow: 0 8px 32px rgba(0,0,0,0.6);
+  animation: slideIn 0.3s ease-out;
+}
+
+@keyframes slideIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.9);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+/* Win/Lose message styling */
+.win-message {
+  font-size: 24px;
+  font-weight: bold;
+  color: var(--panel-color);
+  text-shadow: 2px 2px 4px #000;
+}
+
+.lose-message {
+  font-size: 24px;
+  font-weight: bold;
+  color: #999;
+  text-shadow: 2px 2px 4px #000;
+}
+
+#kicked-return-btn:hover {
+  background-color: #4081d6;
+  transform: translateY(-2px);
+  box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+}
+
+/* Responsive host panel for small screens */
+@media screen and (max-width: 480px) {
+  #host-control-panel {
+    width: calc(100% - 20px) !important;
+    left: 50% !important;
+    top: 50% !important;
+    transform: translate(-50%, -50%) !important;
+    max-width: 280px;
+  }
+}
+
+@media screen and (max-height: 600px) {
+  #host-control-panel {
+    top: 50% !important;
+    left: 50% !important;
+    transform: translate(-50%, -50%) !important;
   }
 }

@@ -36,6 +36,10 @@ let playerNum = null;
 let allPlayersConnected = false;
 let isWinner = false;
 let clientId = null; // persistent identifier for this browser/session
+let isHost = false; // whether this player is the host
+let gameStarted = false;
+let currentMaxPlayers = 0;
+let hostMessageToggle = 0; // Toggle counter for alternating host messages
 
 let targetX;
 let targetY;
@@ -113,11 +117,30 @@ document.addEventListener("DOMContentLoaded", async function() {
     showLoading("Registering player...");
     await registerPlayer();
 
-    // Wait for all players to connect
-    showLoading("Waiting for other players (" + gameData.connectedPlayers + "/" + gameData.maxPlayers + ")...", (gameData.connectedPlayers / gameData.maxPlayers) * 100);
-    await waitForAllPlayers();
+    // Refresh game data to get accurate connected player count
+    const gameDataPayload = new FormData();
+    gameDataPayload.append("action", "getGameData");
+    gameDataPayload.append("gameId", gameID);
+    if (playerNum) gameDataPayload.append("playerNum", playerNum);
 
-    // All players connected - initialize game
+    const gameDataResponse = await fetch(GAS_ENDPOINT, {
+      method: "POST",
+      body: gameDataPayload
+    });
+
+    const gameDataJson = await gameDataResponse.json();
+    if (gameDataJson.success) {
+      gameData = gameDataJson.data;
+    }
+
+    // Initialize maxPlayers from game data
+    currentMaxPlayers = gameData.maxPlayers;
+
+    // Wait in lobby for host to start the game or for any other changes
+    showLoading("Entering lobby...");
+    await waitInLobby();
+
+    // All players connected and game started - initialize game
     showLoading("Initializing game...");
     initPage();
 
@@ -151,23 +174,266 @@ async function registerPlayer() {
   }
 
   playerNum = json.playerNum;
+  isHost = json.isHost || false;
   isWinner = (playerNum === gameData.winnerIndex);
+  
+  console.log("Player registered: playerNum=" + playerNum + ", isHost=" + isHost + ", isWinner=" + isWinner);
 }
 
 /**
- * Poll for all players to connect (max 5 minutes)
+ * Wait in the lobby for the host to start the game or for any status changes
  */
-async function waitForAllPlayers() {
-  const maxWaitTime = 5 * 60 * 1000; // 5 minutes
+async function waitInLobby() {
+  const maxWaitTime = 60 * 60 * 1000; // 60 minutes max
   const startTime = Date.now();
-  const pollInterval = 2000; // 2 seconds
+  const pollInterval = 1500; // 1.5 seconds
+  
+  // Show appropriate message
+  if (isHost) {
+    showLoading("Waiting for players...");
+    showHostControlPanel();
+  } else {
+    showLoading("Waiting for other players...");
+  }
 
   while (Date.now() - startTime < maxWaitTime) {
-    // Refresh game data
+    // Poll game status
     const payload = new FormData();
-    payload.append("action", "getGameData");
+    payload.append("action", "pollGameStatus");
     payload.append("gameId", gameID);
-    if (playerNum) payload.append("playerNum", playerNum);
+    if (clientId) payload.append("clientId", clientId);
+
+    try {
+      const response = await fetch(GAS_ENDPOINT, {
+        method: "POST",
+        body: payload
+      });
+
+      const json = await response.json();
+      console.log("Poll response:", json);
+
+      if (json.success) {
+        const newMaxPlayers = json.maxPlayers;
+        const newWinnerIndex = json.winnerIndex;
+        
+        // Update winnerIndex if it changed
+        if (newWinnerIndex !== gameData.winnerIndex) {
+          gameData.winnerIndex = newWinnerIndex;
+          isWinner = (playerNum === newWinnerIndex);
+          console.log("Winner index updated to: " + newWinnerIndex);
+        }
+
+        // Update maxPlayers if it changed
+        if (newMaxPlayers !== currentMaxPlayers) {
+          currentMaxPlayers = newMaxPlayers;
+          console.log("Max players updated to: " + newMaxPlayers);
+          updateHostPanelMaxPlayers(newMaxPlayers);
+        }
+
+        // Update connected players count for display
+        gameData.connectedPlayers = json.connectedPlayers;
+
+        // Check if this player was kicked from the lobby
+        if (!json.playerIsActive && !isHost) {
+          showKickedMessage();
+          throw new Error("You were removed from the lobby");
+        }
+
+        // Check if host changed
+        if (json.hostClientId !== gameData.hostClientId) {
+          if (json.hostClientId === clientId && !isHost) {
+            // I became the host!
+            isHost = true;
+            showHostControlPanel();
+            CrispyToast.success("You are now the host!");
+            console.log("Promoted to host");
+          } else if (isHost && json.hostClientId !== clientId) {
+            // I was demoted (shouldn't happen, but handle it)
+            isHost = false;
+            hideHostControlPanel();
+            CrispyToast.warning("Host role transferred");
+          }
+          gameData.hostClientId = json.hostClientId;
+        }
+
+        // Update player count display in panel if visible
+        updateHostPanelDisplay();
+        
+        // Update loading message with current count
+        if (isHost) {
+          // Toggle message every 3 polls (about 4.5 seconds)
+          hostMessageToggle++;
+          const showInstruction = (Math.floor(hostMessageToggle / 3) % 2 === 0);
+          
+          if (showInstruction) {
+            showLoading("You are the host. Use the panel below");
+          } else {
+            showLoading("Waiting for other players... (" + json.connectedPlayers + "/" + newMaxPlayers + ")");
+          }
+        } else {
+          showLoading("Waiting for host to start... (" + json.connectedPlayers + "/" + newMaxPlayers + ")");
+        }
+
+        // Check if game started
+        if (json.gameStarted) {
+          gameStarted = true;
+          allPlayersConnected = true;
+          console.log("Game started!");
+          return; // Exit the loop, proceed to game init
+        }
+      }
+    } catch (err) {
+      console.error("Error polling game status: " + err.message);
+      // Continue polling even if there's an error
+    }
+
+    // Wait before next poll
+    await new Promise(resolve => setTimeout(resolve, pollInterval));
+  }
+
+  throw new Error("Timeout waiting for host to start the game");
+}
+
+/**
+ * Show the host control panel
+ */
+function showHostControlPanel() {
+  hostMessageToggle = 0; // Reset toggle counter
+  const panel = document.getElementById("host-control-panel");
+  if (panel) {
+    panel.style.display = "block";
+    updateHostPanelDisplay();
+    
+    // Attach event listeners
+    const startBtn = document.getElementById("host-start-btn");
+    const increaseBtn = document.getElementById("host-increase-btn");
+    const decreaseBtn = document.getElementById("host-decrease-btn");
+    const maxInput = document.getElementById("host-max-input");
+    
+    if (startBtn) {
+      startBtn.onclick = hostStartGame;
+    }
+    if (increaseBtn) {
+      increaseBtn.onclick = () => hostChangeMaxPlayers(1);
+    }
+    if (decreaseBtn) {
+      decreaseBtn.onclick = () => hostChangeMaxPlayers(-1);
+    }
+    if (maxInput) {
+      maxInput.onchange = () => {
+        const newMax = parseInt(maxInput.value, 10);
+        if (!isNaN(newMax) && newMax >= 1 && newMax <= 20) {
+          hostChangeMaxPlayers(newMax - currentMaxPlayers);
+        }
+      };
+    }
+  }
+}
+
+/**
+ * Hide the host control panel
+ */
+function hideHostControlPanel() {
+  const panel = document.getElementById("host-control-panel");
+  if (panel) {
+    panel.style.display = "none";
+  }
+}
+
+/**
+ * Update the host panel display with current numbers
+ */
+function updateHostPanelDisplay() {
+  const countValue = document.getElementById("host-count-value");
+  const maxValue = document.getElementById("host-max-value");
+  const maxInput = document.getElementById("host-max-input");
+  const startBtn = document.getElementById("host-start-btn");
+  
+  if (countValue) countValue.textContent = gameData.connectedPlayers || "0";
+  if (maxValue) maxValue.textContent = currentMaxPlayers || "0";
+  if (maxInput) maxInput.value = currentMaxPlayers || "0";
+  
+  // Disable Start Game button if not all players are connected
+  const allConnected = gameData.connectedPlayers >= currentMaxPlayers;
+  if (startBtn) {
+    startBtn.disabled = !allConnected;
+    startBtn.style.opacity = allConnected ? "1" : "0.6";
+    startBtn.style.cursor = allConnected ? "pointer" : "not-allowed";
+  }
+}
+
+/**
+ * Update max players display when it changes
+ */
+function updateHostPanelMaxPlayers(newMax) {
+  const maxValue = document.getElementById("host-max-value");
+  const maxInput = document.getElementById("host-max-input");
+  
+  if (maxValue) maxValue.textContent = newMax;
+  if (maxInput) maxInput.value = newMax;
+}
+
+/**
+ * Host presses "Start Game" button
+ */
+async function hostStartGame() {
+  const statusMsg = document.getElementById("host-status-msg");
+  const btn = document.getElementById("host-start-btn");
+  
+  if (btn) btn.disabled = true;
+  if (statusMsg) statusMsg.textContent = "Starting...";
+
+  try {
+    const payload = new FormData();
+    payload.append("action", "startGame");
+    payload.append("gameId", gameID);
+    payload.append("clientId", clientId);
+
+    const response = await fetch(GAS_ENDPOINT, {
+      method: "POST",
+      body: payload
+    });
+
+    const json = await response.json();
+    console.log("Start game response:", json);
+
+    if (json.success) {
+      CrispyToast.success("Game started!");
+      gameStarted = true;
+      allPlayersConnected = true;
+      // The lobby loop will detect the change and exit
+    } else {
+      CrispyToast.error(json.error || "Failed to start game");
+      if (statusMsg) statusMsg.textContent = "Error: " + (json.error || "Failed");
+    }
+  } catch (err) {
+    CrispyToast.error("Error: " + err.message);
+    if (statusMsg) statusMsg.textContent = "Error: " + err.message;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+/**
+ * Host changes the maximum number of players
+ */
+async function hostChangeMaxPlayers(delta) {
+  const newMax = currentMaxPlayers + delta;
+  
+  if (newMax < 1 || newMax > 20) {
+    CrispyToast.warning("Max players must be between 1 and 20");
+    return;
+  }
+
+  const statusMsg = document.getElementById("host-status-msg");
+  if (statusMsg) statusMsg.textContent = "Updating...";
+
+  try {
+    const payload = new FormData();
+    payload.append("action", "updateMaxPlayers");
+    payload.append("gameId", gameID);
+    payload.append("clientId", clientId);
+    payload.append("newMaxPlayers", newMax);
 
     const response = await fetch(GAS_ENDPOINT, {
       method: "POST",
@@ -177,20 +443,41 @@ async function waitForAllPlayers() {
     const json = await response.json();
 
     if (json.success) {
-      gameData = json.data;
-      showLoading("Waiting for other players (" + gameData.connectedPlayers + "/" + gameData.maxPlayers + ")...", (gameData.connectedPlayers / gameData.maxPlayers) * 100);
-
-      if (gameData.connectedPlayers >= gameData.maxPlayers) {
-        allPlayersConnected = true;
-        return;
+      currentMaxPlayers = json.newMaxPlayers;
+      updateHostPanelMaxPlayers(newMax);
+      
+      if (json.droppedCount > 0) {
+        CrispyToast.info("Reduced limit. " + json.droppedCount + " player(s) removed");
       }
+      
+      if (statusMsg) statusMsg.textContent = "Max: " + newMax;
+      setTimeout(() => {
+        if (statusMsg) statusMsg.textContent = "";
+      }, 2000);
+    } else {
+      CrispyToast.error(json.error || "Failed to update");
+      if (statusMsg) statusMsg.textContent = "Error: " + (json.error || "Failed");
     }
-
-    // Wait before next poll
-    await new Promise(resolve => setTimeout(resolve, pollInterval));
+  } catch (err) {
+    CrispyToast.error("Error: " + err.message);
+    if (statusMsg) statusMsg.textContent = "Error: " + err.message;
   }
+}
 
-  throw new Error("Timeout waiting for all players to connect");
+/**
+ * Show message to kicked players
+ */
+function showKickedMessage() {
+  const modal = document.getElementById("kicked-message");
+  if (modal) {
+    modal.style.display = "block";
+    const returnBtn = document.getElementById("kicked-return-btn");
+    if (returnBtn) {
+      returnBtn.onclick = () => {
+        window.location.href = "/";
+      };
+    }
+  }
 }
 
 /**
@@ -250,6 +537,13 @@ function initPage() {
   if (!document.createElement('canvas').getContext) {
     showError('This browser does not support canvas');
     return;
+  }
+
+  // Hide host control panel and loading messages
+  hideHostControlPanel();
+  const loadingDiv = document.getElementById("loading-text");
+  if (loadingDiv) {
+    loadingDiv.style.display = 'none';
   }
 
   document.getElementById("id01").style.display = 'block';
@@ -370,7 +664,11 @@ function setupScratcher() {
       const instEl = document.getElementById("inst-text");
       if (instEl) {
         instEl.style.display = 'block';
-        instEl.innerHTML = isWinner ? "<span style='font-size:24px; font-weight:bold; color:#ff95c8; text-shadow: 2px 2px 4px #000;'>🎉 YOU WIN! 🎉</span>" : "<span style='font-size:24px; font-weight:bold; color:#5194f8; text-shadow: 2px 2px 4px #000;'>You didn't win this time!</span>";
+        if (isWinner) {
+          instEl.innerHTML = "<span class='win-message'>🎉 YOU WIN! 🎉</span>";
+        } else {
+          instEl.innerHTML = "<span class='lose-message'>You didn't win this time!</span>";
+        }
       }
       // hide any preview images if present
     document.querySelectorAll(".images").forEach(el => el.style.display = 'none');
